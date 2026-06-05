@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TongueCollect Dashboard</title>
+    <link rel="stylesheet" href="/admin/styles.css?v=20260605-drive-bulk-sync" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">+</div>
+        <div>
+          <h1>TongueCollect</h1>
+          <p>Dashboard thu thập ảnh lưỡi</p>
+        </div>
+      </div>
+      <button id="logoutButton" class="ghost-button hidden" type="button">Đăng xuất</button>
+    </header>
+
+    <main>
+      <section id="loginPanel" class="panel auth-panel">
+        <div class="auth-icon" aria-hidden="true">+</div>
+        <h2>Đăng nhập quản trị</h2>
+        <p class="muted">Theo dõi phiên thu thập, chất lượng ảnh và tải dữ liệu phiên.</p>
+        <form id="loginForm" class="form">
+          <label>
+            Email
+            <input id="emailInput" name="email" type="email" autocomplete="username" required />
+          </label>
+          <label>
+            Mật khẩu
+            <input id="passwordInput" name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit">Đăng nhập</button>
+          <p id="loginError" class="error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="dashboardPanel" class="hidden">
+        <div class="dashboard-toolbar">
+          <div>
+            <h2>Đồng bộ Google Drive</h2>
+            <p id="bulkDriveStatus" class="muted">Đồng bộ từng phiên hoặc tất cả phiên đã tải lên.</p>
+          </div>
+          <button id="driveSyncAllButton" type="button">Đồng bộ tất cả lên Drive</button>
+        </div>
+
+        <div class="summary-grid" aria-label="Thống kê tổng quan">
+          <article class="metric">
+            <span>Tổng phiên</span>
+            <strong id="totalSessions">0</strong>
+          </article>
+          <article class="metric">
+            <span>Đã tải lên</span>
+            <strong id="uploadedSessions">0</strong>
+          </article>
+          <article class="metric">
+            <span>Chờ / lỗi</span>
+            <strong id="pendingFailedSessions">0</strong>
+          </article>
+          <article class="metric">
+            <span>Tổng ảnh</span>
+            <strong id="totalImages">0</strong>
+          </article>
+          <article class="metric">
+            <span>Ảnh đạt</span>
+            <strong id="passedImages">0</strong>
+          </article>
+          <article class="metric">
+            <span>Ảnh không đạt</span>
+            <strong id="failedImages">0</strong>
+          </article>
+        </div>
+
+        <div class="workspace">
+          <section class="panel session-list-panel">
+            <div class="section-header">
+              <div>
+                <h2>Danh sách phiên</h2>
+                <p class="muted">Chọn một phiên để xem ảnh và báo cáo.</p>
+              </div>
+              <button id="refreshButton" class="ghost-button" type="button">Tải lại</button>
+            </div>
+            <div id="sessionList" class="session-list"></div>
+          </section>
+
+          <section class="panel detail-panel">
+            <div class="section-header">
+              <div>
+                <h2>Chi tiết phiên</h2>
+                <p class="muted">Metadata ẩn danh, ảnh đã tải lên và chất lượng.</p>
+              </div>
+              <div class="detail-actions">
+                <span id="detailStatus" class="status-chip">Chưa chọn</span>
+                <button id="driveSyncButton" class="ghost-button hidden" type="button">Đồng bộ Drive</button>
+                <button id="downloadSessionButton" class="ghost-button hidden" type="button">Tải phiên này</button>
+              </div>
+            </div>
+            <div id="sessionDetail" class="detail-empty">
+              Chọn một phiên để xem ảnh và báo cáo chất lượng.
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <script src="/admin/app.js?v=20260605-drive-bulk-sync"></script>
+  </body>
+</html>
