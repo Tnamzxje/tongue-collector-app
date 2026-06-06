@@ -24,9 +24,14 @@ from app.schemas import (
     SessionQualityReportRead,
 )
 from app.services.auth_service import decode_access_token
-from app.services.google_drive_service import DriveSyncDisabled, DriveSyncError, upload_zip_to_drive
+from app.services.google_drive_service import (
+    DriveSyncDisabled,
+    DriveSyncError,
+    ensure_drive_sync_configured,
+    upload_file_to_drive,
+)
 from app.services.schema_service import ensure_drive_sync_schema
-from app.services.session_zip_service import build_session_zip
+from app.services.session_zip_service import build_session_drive_image, build_session_zip
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 PATIENT_CODE_PATTERN = re.compile(r"^BN(\d+)$")
@@ -115,13 +120,13 @@ def sync_all_sessions_to_drive(
             )
             continue
 
-        if session.drive_sync_status == "synced" and session.drive_file_id and not options.force:
+        if _has_current_drive_image_sync(session) and not options.force:
             skipped_count += 1
             results.append(
                 _build_drive_sync_session_result(
                     session,
                     action="skipped",
-                    reason="Already synced.",
+                    reason="Already synced as image.",
                 ),
             )
             continue
@@ -286,19 +291,28 @@ def sync_session_to_drive(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only uploaded sessions can be synced to Google Drive.",
         )
-    if session.drive_sync_status == "synced" and session.drive_file_id:
+    if _has_current_drive_image_sync(session):
         return _build_drive_sync_read(session)
 
     return _sync_uploaded_session_to_drive(db, session)
 
 
 def _sync_uploaded_session_to_drive(db: Session, session: CaptureSession) -> DriveSyncRead:
-    session_zip = build_session_zip(db, session)
     try:
-        drive_result = upload_zip_to_drive(
-            filename=session_zip.filename,
-            content=session_zip.content,
+        drive_image = build_session_drive_image(db, session)
+        drive_result = upload_file_to_drive(
+            filename=drive_image.filename,
+            content=drive_image.content,
+            mime_type=drive_image.mime_type,
         )
+    except ValueError as exc:
+        session.drive_sync_status = "failed"
+        session.drive_error_message = str(exc)
+        session.drive_synced_at = None
+        session.updated_at = datetime.now(UTC)
+        db.commit()
+        db.refresh(session)
+        return _build_drive_sync_read(session)
     except DriveSyncDisabled as exc:
         session.drive_sync_status = "disabled"
         session.drive_error_message = str(exc)
@@ -356,6 +370,7 @@ def _build_session_detail(db: Session, session: CaptureSession) -> CaptureSessio
     images = db.scalars(
         select(ImageMetadata)
         .where(ImageMetadata.session_id == session.session_id)
+        .where(ImageMetadata.image_role == "selected")
         .order_by(ImageMetadata.created_at.asc()),
     ).all()
 
@@ -413,30 +428,26 @@ def _build_drive_sync_session_result(
     )
 
 
-def _ensure_drive_sync_configured_for_bulk() -> None:
-    settings = get_settings()
-    if not settings.google_drive_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google Drive sync is not enabled.",
-        )
-    if not settings.google_drive_folder_id.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="GOOGLE_DRIVE_FOLDER_ID is not configured.",
-        )
+def _has_current_drive_image_sync(session: CaptureSession) -> bool:
+    if session.drive_sync_status != "synced" or not session.drive_file_id:
+        return False
+    file_name = (session.drive_file_name or "").lower()
+    return file_name.endswith(".jpg") or file_name.endswith(".jpeg")
 
-    service_account_file = settings.resolved_google_service_account_file
-    if service_account_file is None:
+
+def _ensure_drive_sync_configured_for_bulk() -> None:
+    try:
+        ensure_drive_sync_configured()
+    except DriveSyncDisabled as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="GOOGLE_SERVICE_ACCOUNT_FILE is not configured.",
-        )
-    if not service_account_file.exists() or not service_account_file.is_file():
+            detail=str(exc),
+        ) from exc
+    except DriveSyncError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google service account file was not found.",
-        )
+            detail=str(exc),
+        ) from exc
 
 
 def _build_image_read(db: Session, image: ImageMetadata) -> SessionImageRead:

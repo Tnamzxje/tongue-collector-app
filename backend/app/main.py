@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.routers import auth, dashboard, images, sessions
+from app.routers import auth, dashboard, google_drive, images, sessions
 
 settings = get_settings()
 
@@ -23,6 +23,7 @@ def health_check() -> dict[str, str]:
 app.include_router(auth.router)
 app.include_router(sessions.router)
 app.include_router(images.router)
+app.include_router(google_drive.router)
 app.include_router(dashboard.router)
 
 dashboard_static_dir = Path(__file__).resolve().parent / "static" / "dashboard"

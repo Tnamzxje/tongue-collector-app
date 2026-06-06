@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -48,9 +49,11 @@ class ImageFileStore {
     final rawTarget = File(rawPath);
     final target = File(targetPath);
     if (await _withFileTimeout(rawTarget.exists())) {
+      await evictImageCache(rawPath);
       await _withFileTimeout(rawTarget.delete());
     }
     if (await _withFileTimeout(target.exists())) {
+      await evictImageCache(targetPath);
       await _withFileTimeout(target.delete());
     }
     debugPrint('Copying raw captured image to app storage.');
@@ -60,6 +63,7 @@ class ImageFileStore {
       sourcePath: copiedRawFile.path,
       targetPath: targetPath,
     );
+    await evictImageCache(targetPath);
     debugPrint('Captured image standardized.');
     return StoredCapturedImage(
       standardizedPath: targetPath,
@@ -70,12 +74,21 @@ class ImageFileStore {
   Future<void> deleteImage(String path) async {
     try {
       final file = File(path);
+      await evictImageCache(path);
       if (await _withFileTimeout(file.exists())) {
         await _withFileTimeout(file.delete());
       }
     } on Object catch (error) {
       debugPrint('Image delete skipped: $error');
       return;
+    }
+  }
+
+  Future<void> evictImageCache(String path) async {
+    try {
+      await FileImage(File(path)).evict();
+    } on Object catch (error) {
+      debugPrint('Image cache eviction skipped: $error');
     }
   }
 

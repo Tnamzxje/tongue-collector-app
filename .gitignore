@@ -19,6 +19,7 @@ backend/storage/*
 .flutter-plugins-dependencies
 mobile/build/
 mobile/android/local.properties
+download_apk/
 
 .idea/
 *.iml
@@ -26,5 +27,6 @@ mobile/android/local.properties
 *.log
 
 backend/secrets/*.json
+backend/secrets/**/*.json
 backend/*service-account*.json
 backend/google-service-account*.json

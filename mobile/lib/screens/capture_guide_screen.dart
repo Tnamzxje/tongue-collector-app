@@ -79,8 +79,11 @@ class CaptureGuideScreen extends StatelessWidget {
                     icon: Icons.photo_camera_outlined,
                     onPressed: session == null
                         ? null
-                        : () {
-                            state.clearCapturedImages();
+                        : () async {
+                            await state.resetCurrentCaptureImages();
+                            if (!context.mounted) {
+                              return;
+                            }
                             Navigator.of(context)
                                 .pushNamed(CameraScreen.routeName);
                           },

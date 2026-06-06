@@ -72,7 +72,12 @@ GET /sessions
 GET /sessions/{session_id}
 GET /images/{image_id}/preview
 GET /sessions/{session_id}/download
+GET /google-drive/auth
+GET /google-drive/oauth2callback
+GET /google-drive/status
+POST /google-drive/disconnect
 POST /sessions/{session_id}/drive-sync
+POST /sessions/drive-sync-all
 ```
 
 Backend smoke test checklist:
@@ -85,6 +90,8 @@ Backend smoke test checklist:
 6. Repeat the same upload with the same `client_upload_id` and confirm the same image record is returned.
 7. Log in as admin.
 8. Open `/admin/`, select the session, and confirm the preview image and quality report are visible.
+
+Google Drive sync uploads only the selected image file for each session, named like `BN001.jpg`. Dashboard session download still returns a ZIP with metadata, quality reports, and the selected image for local review.
 
 `POST /images/upload` saves the image, stores a quality report, and returns image metadata plus:
 
@@ -171,15 +178,53 @@ Dashboard test flow:
 4. Log in.
 5. Review summary statistics, select a session, and confirm uploaded images and quality reports appear.
 
-Google Drive sync is optional and backend-side only. By default it is disabled:
+Google Drive sync is optional and backend-side only. For personal Google Drive, use OAuth user mode:
 
 ```env
 GOOGLE_DRIVE_ENABLED=false
+GOOGLE_DRIVE_AUTH_MODE=oauth_user
 GOOGLE_DRIVE_FOLDER_ID=
-GOOGLE_SERVICE_ACCOUNT_FILE=
+GOOGLE_OAUTH_CLIENT_SECRET_FILE=secrets/oauth-client.json
+GOOGLE_OAUTH_TOKEN_FILE=secrets/google-drive-token.json
+GOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:8000/google-drive/oauth2callback
 ```
 
-Manual Google Drive setup:
+OAuth user mode setup:
+
+1. Open Google Cloud Console.
+2. Enable Google Drive API.
+3. Go to APIs & Services -> OAuth consent screen.
+4. Configure the app name and add your Google account as a test user if the app is in testing.
+5. Go to APIs & Services -> Credentials.
+6. Create Credentials -> OAuth client ID.
+7. Choose application type `Web application`.
+8. Add this authorized redirect URI:
+
+```text
+http://127.0.0.1:8000/google-drive/oauth2callback
+```
+
+9. Download the OAuth client JSON.
+10. Save it as `backend/secrets/oauth-client.json`.
+11. Copy your Google Drive folder ID.
+12. Set these values in your private `.env`:
+
+```env
+GOOGLE_DRIVE_ENABLED=true
+GOOGLE_DRIVE_AUTH_MODE=oauth_user
+GOOGLE_DRIVE_FOLDER_ID=<DRIVE_FOLDER_ID>
+GOOGLE_OAUTH_CLIENT_SECRET_FILE=secrets/oauth-client.json
+GOOGLE_OAUTH_TOKEN_FILE=secrets/google-drive-token.json
+GOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:8000/google-drive/oauth2callback
+```
+
+13. Restart the backend.
+14. Open `/admin/`, log in as admin, and click `Kết nối Google Drive`.
+15. Complete Google consent. The backend stores the token in `backend/secrets/google-drive-token.json`.
+16. Select an uploaded session and click `Đồng bộ Drive`, or click `Đồng bộ tất cả lên Drive`.
+    Drive sync uploads only the selected `.jpg` image for each uploaded session.
+
+Legacy service account setup for Google Workspace Shared Drive only:
 
 1. Create a Google Cloud service account and download its JSON key.
 2. Store the JSON outside source control, for example `backend/secrets/service-account.json`.
@@ -190,6 +235,7 @@ Manual Google Drive setup:
 
 ```env
 GOOGLE_DRIVE_ENABLED=true
+GOOGLE_DRIVE_AUTH_MODE=service_account
 GOOGLE_DRIVE_FOLDER_ID=<DRIVE_FOLDER_ID>
 GOOGLE_SERVICE_ACCOUNT_FILE=secrets/service-account.json
 ```
@@ -201,8 +247,8 @@ account JSON file.
 
 Google Drive bulk sync:
 
-- `Đồng bộ Drive`: sync one uploaded session.
-- `Đồng bộ tất cả lên Drive`: sync all uploaded sessions.
+- `Đồng bộ Drive`: sync the selected `.jpg` image for one uploaded session.
+- `Đồng bộ tất cả lên Drive`: sync selected `.jpg` images for all uploaded sessions.
 - Bulk sync skips sessions already synced successfully.
 - Bulk sync skips sessions that are not uploaded yet.
 - Bulk sync retries failed Drive sessions by default.

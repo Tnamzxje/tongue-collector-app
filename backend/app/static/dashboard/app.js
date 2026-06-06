@@ -3,6 +3,7 @@ const state = {
   sessions: [],
   selectedSessionId: null,
   previewUrls: [],
+  driveStatus: null,
 };
 
 const els = {
@@ -17,6 +18,9 @@ const els = {
   downloadSessionButton: document.getElementById("downloadSessionButton"),
   driveSyncButton: document.getElementById("driveSyncButton"),
   driveSyncAllButton: document.getElementById("driveSyncAllButton"),
+  driveConnectButton: document.getElementById("driveConnectButton"),
+  driveDisconnectButton: document.getElementById("driveDisconnectButton"),
+  driveConnectionStatus: document.getElementById("driveConnectionStatus"),
   bulkDriveStatus: document.getElementById("bulkDriveStatus"),
   sessionList: document.getElementById("sessionList"),
   sessionDetail: document.getElementById("sessionDetail"),
@@ -78,6 +82,7 @@ function showLogin() {
   state.token = "";
   state.sessions = [];
   state.selectedSessionId = null;
+  state.driveStatus = null;
   localStorage.removeItem("tongueCollectDashboardToken");
   revokePreviewUrls();
   els.loginPanel.classList.remove("hidden");
@@ -91,6 +96,15 @@ function showLogin() {
   }
   if (els.bulkDriveStatus) {
     els.bulkDriveStatus.textContent = "Đồng bộ từng phiên hoặc tất cả phiên đã tải lên.";
+  }
+  if (els.driveConnectionStatus) {
+    els.driveConnectionStatus.textContent = "";
+  }
+  if (els.driveConnectButton) {
+    els.driveConnectButton.classList.add("hidden");
+  }
+  if (els.driveDisconnectButton) {
+    els.driveDisconnectButton.classList.add("hidden");
   }
   els.loginError.textContent = "";
 }
@@ -106,6 +120,7 @@ async function loadDashboard() {
     const summary = await summaryResponse.json();
     state.sessions = await sessionsResponse.json();
     renderSummary(summary);
+    await loadDriveStatus();
     renderSessionList();
     if (state.sessions.length > 0 && !state.selectedSessionId) {
       await selectSession(state.sessions[0].session_id);
@@ -126,6 +141,67 @@ function renderSummary(summary) {
   els.totalImages.textContent = summary.total_uploaded_images ?? 0;
   els.passedImages.textContent = summary.passed_images ?? 0;
   els.failedImages.textContent = summary.failed_images ?? 0;
+}
+
+async function loadDriveStatus() {
+  if (!els.driveConnectionStatus) return;
+  try {
+    const response = await apiFetch("/google-drive/status");
+    state.driveStatus = await response.json();
+    renderDriveStatus();
+  } catch (error) {
+    state.driveStatus = null;
+    els.driveConnectionStatus.textContent = friendlyError(error);
+    if (els.driveConnectButton) {
+      els.driveConnectButton.classList.add("hidden");
+    }
+    if (els.driveDisconnectButton) {
+      els.driveDisconnectButton.classList.add("hidden");
+    }
+  }
+}
+
+function renderDriveStatus() {
+  if (!els.driveConnectionStatus) return;
+
+  const status = state.driveStatus;
+  if (!status || !status.enabled) {
+    els.driveConnectionStatus.textContent = "Google Drive chưa được bật trong cấu hình backend.";
+  } else if (status.auth_mode === "oauth_user" && status.connected) {
+    els.driveConnectionStatus.textContent = "Trạng thái: Đã kết nối Google Drive bằng tài khoản cá nhân.";
+  } else if (status.auth_mode === "oauth_user") {
+    els.driveConnectionStatus.textContent = status.message || "Trạng thái: Chưa kết nối Google Drive.";
+  } else if (status.connected) {
+    els.driveConnectionStatus.textContent = "Trạng thái: Đang dùng service account.";
+  } else {
+    els.driveConnectionStatus.textContent = status.message || "Google Drive chưa được cấu hình.";
+  }
+
+  if (els.driveConnectButton) {
+    els.driveConnectButton.classList.toggle(
+      "hidden",
+      !status || status.auth_mode !== "oauth_user" || status.connected
+    );
+  }
+  if (els.driveDisconnectButton) {
+    els.driveDisconnectButton.classList.toggle(
+      "hidden",
+      !status || status.auth_mode !== "oauth_user" || !status.connected
+    );
+  }
+  if (els.driveSyncAllButton) {
+    els.driveSyncAllButton.disabled = !canUseDriveSync();
+  }
+  if (els.driveSyncButton && !els.driveSyncButton.classList.contains("hidden")) {
+    els.driveSyncButton.disabled = els.driveSyncButton.disabled || !canUseDriveSync();
+  }
+}
+
+function canUseDriveSync() {
+  const status = state.driveStatus;
+  if (!status || !status.enabled || !status.connected) return false;
+  if (status.auth_mode === "oauth_user") return true;
+  return status.auth_mode === "service_account";
 }
 
 function renderSessionList() {
@@ -182,7 +258,7 @@ function renderSessionDetail(session) {
   }
   if (els.driveSyncButton) {
     els.driveSyncButton.classList.remove("hidden");
-    els.driveSyncButton.disabled = session.upload_status !== "uploaded";
+    els.driveSyncButton.disabled = session.upload_status !== "uploaded" || !canUseDriveSync();
   }
 
   const imagesHtml = session.images.length
@@ -232,6 +308,7 @@ function renderImageCard(image) {
       <div id="preview-${image.id}" class="image-placeholder">Đang tải ảnh...</div>
       <div class="image-body">
         <strong>${formatImageRole(image.image_role)}</strong>
+        <span class="metric-line">File: ${escapeHtml(image.file_name || "-")}</span>
         <span class="status-chip ${statusClass(status)}">${statusText}</span>
         ${metrics}
         ${messages}
@@ -281,6 +358,11 @@ async function downloadSelectedSession() {
 async function syncSelectedSessionToDrive() {
   const sessionId = state.selectedSessionId;
   if (!sessionId) return;
+  if (!canUseDriveSync()) {
+    window.alert("Google Drive chưa được kết nối. Vui lòng bấm Kết nối Google Drive trước.");
+    await loadDriveStatus();
+    return;
+  }
 
   setDriveSyncDisabled(true);
   try {
@@ -304,6 +386,12 @@ async function syncSelectedSessionToDrive() {
 }
 
 async function syncAllSessionsToDrive() {
+  if (!canUseDriveSync()) {
+    window.alert("Google Drive chưa được kết nối. Vui lòng bấm Kết nối Google Drive trước.");
+    await loadDriveStatus();
+    return;
+  }
+
   const confirmed = window.confirm(
     "Bạn có muốn đồng bộ tất cả phiên đã upload lên Google Drive không?"
   );
@@ -335,6 +423,38 @@ async function syncAllSessionsToDrive() {
     window.alert(message);
   } finally {
     setBulkDriveSyncDisabled(false);
+  }
+}
+
+function connectGoogleDrive() {
+  if (!state.token) {
+    showLogin();
+    return;
+  }
+  const params = new URLSearchParams({ access_token: state.token });
+  window.location.href = `/google-drive/auth?${params.toString()}`;
+}
+
+async function disconnectGoogleDrive() {
+  const confirmed = window.confirm("Bạn có muốn ngắt kết nối Google Drive khỏi dashboard này không?");
+  if (!confirmed) return;
+
+  if (els.driveDisconnectButton) {
+    els.driveDisconnectButton.disabled = true;
+  }
+  try {
+    const response = await apiFetch("/google-drive/disconnect", {
+      method: "POST",
+    });
+    state.driveStatus = await response.json();
+    renderDriveStatus();
+    window.alert("Đã ngắt kết nối Google Drive.");
+  } catch (error) {
+    window.alert(friendlyError(error));
+  } finally {
+    if (els.driveDisconnectButton) {
+      els.driveDisconnectButton.disabled = false;
+    }
   }
 }
 
@@ -484,10 +604,13 @@ function friendlyError(error) {
   if (
     lower.includes("google drive sync is not enabled") ||
     lower.includes("google_drive_folder_id") ||
+    lower.includes("google_oauth") ||
+    lower.includes("oauth client") ||
+    lower.includes("google drive is not connected") ||
     lower.includes("google_service_account_file") ||
     lower.includes("service account")
   ) {
-    return "Google Drive chưa được bật hoặc chưa cấu hình.";
+    return "Google Drive chưa được kết nối hoặc chưa cấu hình đầy đủ.";
   }
   if (lower.includes("token") || lower.includes("unauthorized") || lower.includes("401")) {
     return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
@@ -533,6 +656,12 @@ if (els.driveSyncButton) {
 }
 if (els.driveSyncAllButton) {
   els.driveSyncAllButton.addEventListener("click", syncAllSessionsToDrive);
+}
+if (els.driveConnectButton) {
+  els.driveConnectButton.addEventListener("click", connectGoogleDrive);
+}
+if (els.driveDisconnectButton) {
+  els.driveDisconnectButton.addEventListener("click", disconnectGoogleDrive);
 }
 els.refreshButton.addEventListener("click", () => {
   loadDashboard().catch((error) => {

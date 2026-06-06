@@ -108,8 +108,9 @@ class _CameraScreenState extends State<CameraScreen> {
                     label: 'Chụp lại ảnh cuối',
                     icon: Icons.refresh,
                     isSecondary: true,
-                    onPressed:
-                        capturedCount == 0 ? null : state.retakeLastImage,
+                    onPressed: capturedCount == 0
+                        ? null
+                        : () => unawaited(state.retakeLastImage()),
                   ),
                 ],
               ),
@@ -146,7 +147,7 @@ class _CameraScreenState extends State<CameraScreen> {
       fit: StackFit.expand,
       children: [
         CameraPreview(controller),
-        CustomPaint(painter: _TongueFramePainter()),
+        CustomPaint(painter: _TongueEllipsePainter()),
         const Positioned(
           left: 18,
           right: 18,
@@ -159,7 +160,7 @@ class _CameraScreenState extends State<CameraScreen> {
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Text(
-                'Đặt lưỡi trong khung. Ảnh sẽ được cắt theo vùng này.',
+                'Đặt lưỡi trong vùng elip. Ảnh sẽ được lưu theo vùng này.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white,
@@ -253,54 +254,48 @@ class _CameraScreenState extends State<CameraScreen> {
   }
 }
 
-class _TongueFramePainter extends CustomPainter {
+class _TongueEllipsePainter extends CustomPainter {
   static const _cropAspectRatio = 3 / 4;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final dimColor = Paint()..color = Colors.black.withValues(alpha: 0.28);
+    final dimColor = Paint()..color = Colors.black.withValues(alpha: 0.34);
     final frameRect = _frameRect(size);
-    final frame = RRect.fromRectAndRadius(
-      frameRect,
-      const Radius.circular(24),
-    );
     final clearPaint = Paint()
       ..blendMode = BlendMode.clear
       ..style = PaintingStyle.fill;
 
     canvas.saveLayer(Offset.zero & size, Paint());
     canvas.drawRect(Offset.zero & size, dimColor);
-    canvas.drawRRect(frame, clearPaint);
+    canvas.drawOval(frameRect, clearPaint);
     canvas.restore();
 
     final borderPaint = Paint()
-      ..color = Colors.white
+      ..color = const Color(0xFFE8FFFB)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
-    canvas.drawRRect(frame, borderPaint);
+      ..strokeWidth = 3.5;
+    canvas.drawOval(frameRect, borderPaint);
 
     final accentPaint = Paint()
-      ..color = const Color(0xFF80CBC4)
+      ..color = const Color(0xFF26A69A)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
-    const corner = 28.0;
-    canvas.drawLine(frameRect.topLeft,
-        frameRect.topLeft + const Offset(corner, 0), accentPaint);
-    canvas.drawLine(frameRect.topLeft,
-        frameRect.topLeft + const Offset(0, corner), accentPaint);
-    canvas.drawLine(frameRect.topRight,
-        frameRect.topRight + const Offset(-corner, 0), accentPaint);
-    canvas.drawLine(frameRect.topRight,
-        frameRect.topRight + const Offset(0, corner), accentPaint);
-    canvas.drawLine(frameRect.bottomLeft,
-        frameRect.bottomLeft + const Offset(corner, 0), accentPaint);
-    canvas.drawLine(frameRect.bottomLeft,
-        frameRect.bottomLeft + const Offset(0, -corner), accentPaint);
-    canvas.drawLine(frameRect.bottomRight,
-        frameRect.bottomRight + const Offset(-corner, 0), accentPaint);
-    canvas.drawLine(frameRect.bottomRight,
-        frameRect.bottomRight + const Offset(0, -corner), accentPaint);
+
+    final topArc = Rect.fromLTWH(
+      frameRect.left + frameRect.width * 0.18,
+      frameRect.top,
+      frameRect.width * 0.64,
+      frameRect.height * 0.28,
+    );
+    final bottomArc = Rect.fromLTWH(
+      frameRect.left + frameRect.width * 0.18,
+      frameRect.bottom - frameRect.height * 0.28,
+      frameRect.width * 0.64,
+      frameRect.height * 0.28,
+    );
+    canvas.drawArc(topArc, 3.35, 2.72, false, accentPaint);
+    canvas.drawArc(bottomArc, 0.2, 2.72, false, accentPaint);
   }
 
   Rect _frameRect(Size size) {

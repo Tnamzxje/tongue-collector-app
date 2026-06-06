@@ -8,6 +8,7 @@ class ImageStandardizationService {
   const ImageStandardizationService();
 
   static const targetAspectRatio = 3 / 4;
+  static const centerCropCoverage = 0.96;
   static const maxLongSide = 1280;
   static const jpegQuality = 92;
   static const _processingTimeout = Duration(seconds: 20);
@@ -99,6 +100,14 @@ _CropRect _centerCropRect({
 
   cropWidth = cropWidth.clamp(1, width).toInt();
   cropHeight = cropHeight.clamp(1, height).toInt();
+  cropWidth = (cropWidth * ImageStandardizationService.centerCropCoverage)
+      .round()
+      .clamp(1, width)
+      .toInt();
+  cropHeight = (cropHeight * ImageStandardizationService.centerCropCoverage)
+      .round()
+      .clamp(1, height)
+      .toInt();
 
   return _CropRect(
     x: ((width - cropWidth) / 2).round(),

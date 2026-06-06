@@ -23,8 +23,12 @@ class Settings(BaseSettings):
     local_storage_path: Path = Path("storage")
 
     google_drive_enabled: bool = False
+    google_drive_auth_mode: str = "service_account"
     google_drive_folder_id: str = ""
     google_service_account_file: Path | None = None
+    google_oauth_client_secret_file: Path | None = None
+    google_oauth_token_file: Path = Path("secrets/google-drive-token.json")
+    google_oauth_redirect_uri: str = "http://127.0.0.1:8000/google-drive/oauth2callback"
 
     @property
     def resolved_local_storage_path(self) -> Path:
@@ -41,6 +45,22 @@ class Settings(BaseSettings):
             return self.google_service_account_file
         backend_dir = Path(__file__).resolve().parents[1]
         return backend_dir / self.google_service_account_file
+
+    @property
+    def resolved_google_oauth_client_secret_file(self) -> Path | None:
+        if self.google_oauth_client_secret_file is None:
+            return None
+        if self.google_oauth_client_secret_file.is_absolute():
+            return self.google_oauth_client_secret_file
+        backend_dir = Path(__file__).resolve().parents[1]
+        return backend_dir / self.google_oauth_client_secret_file
+
+    @property
+    def resolved_google_oauth_token_file(self) -> Path:
+        if self.google_oauth_token_file.is_absolute():
+            return self.google_oauth_token_file
+        backend_dir = Path(__file__).resolve().parents[1]
+        return backend_dir / self.google_oauth_token_file
 
 
 @lru_cache

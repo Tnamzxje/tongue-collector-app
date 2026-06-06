@@ -2,7 +2,6 @@ import json
 import zipfile
 from dataclasses import dataclass
 from io import BytesIO
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,17 +16,30 @@ class SessionZip:
     content: bytes
 
 
+@dataclass(frozen=True)
+class SessionDriveImage:
+    filename: str
+    content: bytes
+    mime_type: str
+
+
 def build_session_zip(db: Session, session: CaptureSession) -> SessionZip:
     images = db.scalars(
         select(ImageMetadata)
         .where(ImageMetadata.session_id == session.session_id)
+        .where(ImageMetadata.image_role == "selected")
         .order_by(ImageMetadata.created_at.asc()),
     ).all()
-    reports = db.scalars(
-        select(QualityReport)
-        .where(QualityReport.session_id == session.session_id)
-        .order_by(QualityReport.created_at.asc()),
-    ).all()
+    selected_image_ids = [image.id for image in images]
+    if selected_image_ids:
+        reports = db.scalars(
+            select(QualityReport)
+            .where(QualityReport.session_id == session.session_id)
+            .where(QualityReport.image_id.in_(selected_image_ids))
+            .order_by(QualityReport.created_at.asc()),
+        ).all()
+    else:
+        reports = []
 
     storage_root = get_settings().resolved_local_storage_path.resolve()
     zip_buffer = BytesIO()
@@ -60,8 +72,19 @@ def build_session_zip(db: Session, session: CaptureSession) -> SessionZip:
                 missing_images.append(_missing_file_metadata(image, "file not found"))
                 continue
 
-            archive_name = _unique_zip_image_name(image, used_names)
+            archive_name = _unique_zip_image_name(session.patient_code, used_names)
             archive.write(image_path, f"{root_folder}/images/{archive_name}")
+
+        if not images:
+            missing_images.append(
+                {
+                    "session_id": session.session_id,
+                    "image_role": "selected",
+                    "file_name": f"{_safe_file_stem(session.patient_code)}.jpg",
+                    "storage_path": None,
+                    "reason": "selected image record not found",
+                },
+            )
 
         if missing_images:
             archive.writestr(
@@ -73,6 +96,32 @@ def build_session_zip(db: Session, session: CaptureSession) -> SessionZip:
     return SessionZip(
         filename=f"tongue_session_{session.session_id}.zip",
         content=zip_buffer.getvalue(),
+    )
+
+
+def build_session_drive_image(db: Session, session: CaptureSession) -> SessionDriveImage:
+    image = db.scalar(
+        select(ImageMetadata)
+        .where(ImageMetadata.session_id == session.session_id)
+        .where(ImageMetadata.image_role == "selected")
+        .order_by(ImageMetadata.created_at.desc()),
+    )
+    if image is None:
+        raise ValueError("Selected image record was not found.")
+
+    storage_root = get_settings().resolved_local_storage_path.resolve()
+    image_path = (storage_root / image.storage_path).resolve()
+    try:
+        image_path.relative_to(storage_root)
+    except ValueError as exc:
+        raise ValueError("Selected image storage path is invalid.") from exc
+    if not image_path.exists() or not image_path.is_file():
+        raise ValueError("Selected image file was not found.")
+
+    return SessionDriveImage(
+        filename=f"{_safe_file_stem(session.patient_code)}.jpg",
+        content=image_path.read_bytes(),
+        mime_type=image.mime_type or "image/jpeg",
     )
 
 
@@ -126,10 +175,9 @@ def _missing_file_metadata(image: ImageMetadata, reason: str) -> dict[str, objec
     }
 
 
-def _unique_zip_image_name(image: ImageMetadata, used_names: set[str]) -> str:
-    suffix = Path(image.file_name).suffix.lower() or ".jpg"
-    role_name = "selected" if image.image_role == "selected" else image.image_role
-    base_name = f"{role_name}_standardized"
+def _unique_zip_image_name(patient_code: str, used_names: set[str]) -> str:
+    suffix = ".jpg"
+    base_name = _safe_file_stem(patient_code)
     candidate = f"{base_name}{suffix}"
     counter = 2
     while candidate in used_names:
@@ -137,6 +185,14 @@ def _unique_zip_image_name(image: ImageMetadata, used_names: set[str]) -> str:
         counter += 1
     used_names.add(candidate)
     return candidate
+
+
+def _safe_file_stem(value: str) -> str:
+    safe_value = "".join(
+        character if character.isalnum() or character in {"_", "-"} else "_"
+        for character in value
+    ).strip("_")
+    return safe_value or "selected"
 
 
 def _json_bytes(data: object) -> bytes:

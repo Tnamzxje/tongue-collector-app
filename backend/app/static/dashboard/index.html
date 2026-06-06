@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>TongueCollect Dashboard</title>
-    <link rel="stylesheet" href="/admin/styles.css?v=20260605-drive-bulk-sync" />
+    <link rel="stylesheet" href="/admin/styles.css?v=20260606-drive-oauth" />
   </head>
   <body>
     <header class="topbar">
@@ -41,9 +41,14 @@
         <div class="dashboard-toolbar">
           <div>
             <h2>Đồng bộ Google Drive</h2>
+            <p id="driveConnectionStatus" class="muted">Đang kiểm tra kết nối Google Drive...</p>
             <p id="bulkDriveStatus" class="muted">Đồng bộ từng phiên hoặc tất cả phiên đã tải lên.</p>
           </div>
-          <button id="driveSyncAllButton" type="button">Đồng bộ tất cả lên Drive</button>
+          <div class="toolbar-actions">
+            <button id="driveConnectButton" class="ghost-button hidden" type="button">Kết nối Google Drive</button>
+            <button id="driveDisconnectButton" class="ghost-button hidden" type="button">Ngắt kết nối</button>
+            <button id="driveSyncAllButton" type="button">Đồng bộ tất cả lên Drive</button>
+          </div>
         </div>
 
         <div class="summary-grid" aria-label="Thống kê tổng quan">
@@ -105,6 +110,6 @@
       </section>
     </main>
 
-    <script src="/admin/app.js?v=20260605-drive-bulk-sync"></script>
+    <script src="/admin/app.js?v=20260606-drive-oauth"></script>
   </body>
 </html>

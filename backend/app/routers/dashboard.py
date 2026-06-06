@@ -54,6 +54,7 @@ def _count_images(db: Session, current_user: User) -> int:
         select(func.count())
         .select_from(ImageMetadata)
         .join(CaptureSession, ImageMetadata.session_id == CaptureSession.session_id)
+        .where(ImageMetadata.image_role == "selected")
     )
     if current_user.role != "admin":
         query = query.where(CaptureSession.collector_id == current_user.id)
@@ -64,8 +65,10 @@ def _count_quality_reports(db: Session, status: str, current_user: User) -> int:
     query = (
         select(func.count())
         .select_from(QualityReport)
+        .join(ImageMetadata, QualityReport.image_id == ImageMetadata.id)
         .join(CaptureSession, QualityReport.session_id == CaptureSession.session_id)
         .where(QualityReport.quality_status == status)
+        .where(ImageMetadata.image_role == "selected")
     )
     if current_user.role != "admin":
         query = query.where(CaptureSession.collector_id == current_user.id)

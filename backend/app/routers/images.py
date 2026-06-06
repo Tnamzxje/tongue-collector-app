@@ -101,7 +101,16 @@ async def upload_image(
             detail="Only JPEG and PNG image uploads are allowed.",
         )
 
-    stored_file = await save_image_upload(session_id=session_id, image_role=image_role, upload_file=file)
+    preferred_file_name = None
+    if image_role == "selected":
+        preferred_file_name = f"{_safe_file_stem(session.patient_code)}.jpg"
+
+    stored_file = await save_image_upload(
+        session_id=session_id,
+        image_role=image_role,
+        upload_file=file,
+        preferred_file_name=preferred_file_name,
+    )
     try:
         quality_result = check_image_quality(stored_file.absolute_path)
     except QualityCheckError as exc:
@@ -219,3 +228,11 @@ def _ensure_client_upload_id_schema(db: Session) -> None:
     )
     db.commit()
     _schema_checked = True
+
+
+def _safe_file_stem(value: str) -> str:
+    safe_value = "".join(
+        character if character.isalnum() or character in {"_", "-"} else "_"
+        for character in value
+    ).strip("_")
+    return safe_value or "selected"

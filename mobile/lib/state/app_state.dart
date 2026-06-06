@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/auth_session.dart';
 import '../models/captured_image.dart';
 import '../models/capture_session.dart';
+import '../models/image_quality_result.dart';
 import '../models/image_upload_result.dart';
 import '../models/local_capture_session.dart';
 import '../models/login_result.dart';
@@ -12,6 +13,7 @@ import '../services/api_client.dart';
 import '../services/auth_session_store.dart';
 import '../services/device_info_service.dart';
 import '../services/image_file_store.dart';
+import '../services/mobile_quality_service.dart';
 import '../services/offline_upload_store.dart';
 
 enum UploadState {
@@ -27,11 +29,13 @@ class AppState extends ChangeNotifier {
     AuthSessionStore authStore = const AuthSessionStore(),
     DeviceInfoService deviceInfoService = const DeviceInfoService(),
     ImageFileStore imageFileStore = const ImageFileStore(),
+    MobileQualityService mobileQualityService = const MobileQualityService(),
     OfflineUploadStore offlineStore = const OfflineUploadStore(),
   })  : _apiClient = apiClient,
         _authStore = authStore,
         _deviceInfoService = deviceInfoService,
         _imageFileStore = imageFileStore,
+        _mobileQualityService = mobileQualityService,
         _offlineStore = offlineStore {
     unawaited(initialize());
   }
@@ -40,6 +44,7 @@ class AppState extends ChangeNotifier {
   final AuthSessionStore _authStore;
   final DeviceInfoService _deviceInfoService;
   final ImageFileStore _imageFileStore;
+  final MobileQualityService _mobileQualityService;
   final OfflineUploadStore _offlineStore;
 
   String? _accessToken;
@@ -185,10 +190,14 @@ class AppState extends ChangeNotifier {
   }
 
   void clearCapturedImages() {
+    unawaited(resetCurrentCaptureImages());
+  }
+
+  Future<void> resetCurrentCaptureImages() async {
     for (final image in capturedImages) {
-      unawaited(_imageFileStore.deleteImage(image.path));
+      await _imageFileStore.deleteImage(image.path);
       if (image.rawImagePath != null) {
-        unawaited(_imageFileStore.deleteImage(image.rawImagePath!));
+        await _imageFileStore.deleteImage(image.rawImagePath!);
       }
     }
     capturedImages.clear();
@@ -203,7 +212,7 @@ class AppState extends ChangeNotifier {
       uploadResults: const [],
       clearLastError: true,
     );
-    unawaited(_saveLocalSessions());
+    await _saveLocalSessions();
     notifyListeners();
   }
 
@@ -217,22 +226,29 @@ class AppState extends ChangeNotifier {
     }
 
     final nextRole = 'image_${capturedImages.length + 1}';
-    final clientUploadId = _clientUploadIdForRole(localSession, nextRole);
+    final createdAtMillis = DateTime.now().millisecondsSinceEpoch;
+    final clientUploadId = _clientUploadIdForRole(
+      localSession,
+      '${nextRole}_${DateTime.now().microsecondsSinceEpoch}',
+    );
     final storedImage = await _imageFileStore.copyCapturedImage(
       sourcePath: path,
       sessionId: localSession.sessionId,
       clientUploadId: clientUploadId,
     );
+    final qualityResult = await _checkStoredImageQuality(storedImage);
 
     capturedImages.add(
       CapturedImage(
         path: storedImage.standardizedPath,
         imageRole: nextRole,
+        createdAtMillis: createdAtMillis,
         clientUploadId: clientUploadId,
         rawImagePath: storedImage.rawPath,
+        qualityResult: qualityResult,
       ),
     );
-    selectedImageIndex = capturedImages.length - 1;
+    selectedImageIndex = _preferredSelectedIndex(capturedImages);
     _updateActiveLocalSession(
       images: List<CapturedImage>.from(capturedImages),
       selectedImageIndex: selectedImageIndex,
@@ -245,16 +261,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void retakeLastImage() {
+  Future<void> retakeLastImage() async {
     if (capturedImages.isEmpty) {
       return;
     }
     final removed = capturedImages.removeLast();
-    unawaited(_imageFileStore.deleteImage(removed.path));
+    await _imageFileStore.deleteImage(removed.path);
     if (removed.rawImagePath != null) {
-      unawaited(_imageFileStore.deleteImage(removed.rawImagePath!));
+      await _imageFileStore.deleteImage(removed.rawImagePath!);
     }
-    selectedImageIndex = capturedImages.isEmpty ? 0 : capturedImages.length - 1;
+    selectedImageIndex = _preferredSelectedIndex(capturedImages);
     _updateActiveLocalSession(
       images: List<CapturedImage>.from(capturedImages),
       selectedImageIndex: selectedImageIndex,
@@ -263,12 +279,15 @@ class AppState extends ChangeNotifier {
           : LocalCaptureStatus.draft,
       clearLastError: true,
     );
-    unawaited(_saveLocalSessions());
+    await _saveLocalSessions();
     notifyListeners();
   }
 
   void selectBestImage(int index) {
     if (index < 0 || index >= capturedImages.length) {
+      return;
+    }
+    if (!_imagePassesLocalQuality(capturedImages[index])) {
       return;
     }
     selectedImageIndex = index;
@@ -300,8 +319,10 @@ class AppState extends ChangeNotifier {
     if (localSession == null) {
       throw const ApiException('Không tìm thấy phiên cần đồng bộ.');
     }
-    if (localSession.images.length < 3) {
-      throw const ApiException('Cần đủ 3 ảnh trước khi đồng bộ.');
+    if (!_hasUploadableSelectedImage(localSession)) {
+      throw const ApiException(
+        'Ảnh đã chọn chưa đạt chất lượng. Vui lòng chọn ảnh khác hoặc chụp lại.',
+      );
     }
 
     if (_syncingLocalIds.contains(localId)) {
@@ -312,7 +333,27 @@ class AppState extends ChangeNotifier {
     debugPrint('Sync started.');
 
     final isActiveSession = activeLocalSession?.localId == localId;
-    var uploadingSession = localSession.copyWith(
+    late LocalCaptureSession uploadingSession;
+    try {
+      uploadingSession = await _prepareSelectedImageForUpload(localSession);
+      _upsertLocalSession(uploadingSession);
+      if (isActiveSession) {
+        activeLocalSession = uploadingSession;
+        activeSession = uploadingSession.toCaptureSession();
+        capturedImages
+          ..clear()
+          ..addAll(uploadingSession.images);
+        uploadResults
+          ..clear()
+          ..addAll(uploadingSession.uploadResults);
+      }
+      await _saveLocalSessions();
+    } on Object {
+      _syncingLocalIds.remove(localId);
+      rethrow;
+    }
+
+    uploadingSession = uploadingSession.copyWith(
       status: LocalCaptureStatus.uploading,
       clearLastError: true,
     );
@@ -334,10 +375,10 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
 
-    final totalUploads = uploadingSession.images.length + 1;
+    const totalUploads = 1;
     final results =
         List<ImageUploadResult>.from(uploadingSession.uploadResults);
-    var completed = results.length;
+    var completed = results.isEmpty ? 0 : 1;
     onProgress?.call(completed, totalUploads);
 
     try {
@@ -360,43 +401,13 @@ class AppState extends ChangeNotifier {
       await _saveLocalSessions();
       notifyListeners();
 
-      for (final image in uploadingSession.images) {
-        final clientUploadId = _clientUploadIdForImage(uploadingSession, image);
-        final existingResult = _findUploadResult(results, clientUploadId);
-        if (existingResult != null) {
-          continue;
-        }
-
-        debugPrint('Uploading image role ${image.imageRole}.');
-        final result = await _apiClient.uploadImage(
-          token: token,
-          sessionId: uploadingSession.sessionId,
-          imageRole: image.imageRole,
-          filePath: image.path,
-          clientUploadId: clientUploadId,
-        );
-        results.add(result);
-        if (isActiveSession) {
-          uploadResults.add(result);
-          notifyListeners();
-        }
-        completed += 1;
-        onProgress?.call(completed, totalUploads);
-      }
-
-      final selectedIndex = uploadingSession.selectedImageIndex
-          .clamp(
-            0,
-            uploadingSession.images.length - 1,
-          )
-          .toInt();
-      final selectedClientUploadId = '${_clientUploadIdForImage(
-        uploadingSession,
-        uploadingSession.images[selectedIndex],
-      )}_selected';
+      final selectedImage = uploadingSession.images.first;
+      final selectedClientUploadId =
+          _clientUploadIdForImage(uploadingSession, selectedImage);
       final existingSelectedResult =
           _findUploadResult(results, selectedClientUploadId);
       if (existingSelectedResult != null) {
+        completed = 1;
         onProgress?.call(completed, totalUploads);
       } else {
         debugPrint('Uploading selected image.');
@@ -404,14 +415,14 @@ class AppState extends ChangeNotifier {
           token: token,
           sessionId: uploadingSession.sessionId,
           imageRole: 'selected',
-          filePath: uploadingSession.images[selectedIndex].path,
+          filePath: selectedImage.path,
           clientUploadId: selectedClientUploadId,
         );
         results.add(selectedResult);
         if (isActiveSession) {
           uploadResults.add(selectedResult);
         }
-        completed += 1;
+        completed = 1;
         onProgress?.call(completed, totalUploads);
       }
 
@@ -515,6 +526,131 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<ImageQualityResult> _checkStoredImageQuality(
+    StoredCapturedImage image,
+  ) async {
+    try {
+      return await _mobileQualityService.checkImage(image.standardizedPath);
+    } on Object catch (error) {
+      debugPrint('Local quality check failed: $error');
+      await _imageFileStore.deleteImage(image.standardizedPath);
+      await _imageFileStore.deleteImage(image.rawPath);
+      throw const ApiException(
+        'Không thể kiểm tra chất lượng ảnh. Vui lòng chụp lại.',
+      );
+    }
+  }
+
+  bool _hasUploadableSelectedImage(LocalCaptureSession session) {
+    if (session.images.length == 1 &&
+        session.images.first.imageRole == 'selected') {
+      return _imagePassesLocalQuality(session.images.first);
+    }
+    if (session.images.length < 3 ||
+        session.selectedImageIndex < 0 ||
+        session.selectedImageIndex >= session.images.length) {
+      return false;
+    }
+    return _imagePassesLocalQuality(session.images[session.selectedImageIndex]);
+  }
+
+  Future<LocalCaptureSession> _prepareSelectedImageForUpload(
+    LocalCaptureSession session,
+  ) async {
+    if (session.images.length == 1 &&
+        session.images.first.imageRole == 'selected') {
+      final selectedImage = session.images.first;
+      final selectedClientUploadId =
+          _clientUploadIdForImage(session, selectedImage);
+      return session.copyWith(
+        selectedImageIndex: 0,
+        uploadResults: _selectedUploadResults(
+          session.uploadResults,
+          selectedClientUploadId,
+        ),
+        clearLastError: true,
+      );
+    }
+
+    final selectedIndex = session.selectedImageIndex
+        .clamp(
+          0,
+          session.images.length - 1,
+        )
+        .toInt();
+    final selectedImage = session.images[selectedIndex];
+    final selectedClientUploadId =
+        _selectedClientUploadIdForImage(session, selectedImage);
+    final imageForUpload = CapturedImage(
+      path: selectedImage.path,
+      imageRole: 'selected',
+      createdAtMillis: selectedImage.createdAtMillis,
+      clientUploadId: selectedClientUploadId,
+      rawImagePath: selectedImage.rawImagePath,
+      qualityResult: selectedImage.qualityResult,
+    );
+
+    for (var index = 0; index < session.images.length; index += 1) {
+      if (index == selectedIndex) {
+        continue;
+      }
+      final image = session.images[index];
+      await _imageFileStore.deleteImage(image.path);
+      final rawImagePath = image.rawImagePath;
+      if (rawImagePath != null && rawImagePath != image.path) {
+        await _imageFileStore.deleteImage(rawImagePath);
+      }
+    }
+
+    return session.copyWith(
+      images: [imageForUpload],
+      selectedImageIndex: 0,
+      uploadResults: _selectedUploadResults(
+        session.uploadResults,
+        selectedClientUploadId,
+      ),
+      clearLastError: true,
+    );
+  }
+
+  List<ImageUploadResult> _selectedUploadResults(
+    List<ImageUploadResult> results,
+    String selectedClientUploadId,
+  ) {
+    return results
+        .where(
+          (result) =>
+              result.imageRole == 'selected' &&
+              result.clientUploadId == selectedClientUploadId,
+        )
+        .toList(growable: false);
+  }
+
+  int _preferredSelectedIndex(List<CapturedImage> images) {
+    final currentIndex = selectedImageIndex;
+    if (currentIndex >= 0 &&
+        currentIndex < images.length &&
+        _imagePassesLocalQuality(images[currentIndex])) {
+      return currentIndex;
+    }
+
+    final firstPassingIndex = _firstPassingImageIndex(images);
+    return firstPassingIndex ?? (images.isEmpty ? 0 : images.length - 1);
+  }
+
+  int? _firstPassingImageIndex(List<CapturedImage> images) {
+    for (var index = 0; index < images.length; index += 1) {
+      if (_imagePassesLocalQuality(images[index])) {
+        return index;
+      }
+    }
+    return null;
+  }
+
+  bool _imagePassesLocalQuality(CapturedImage image) {
+    return image.qualityResult?.passed ?? true;
+  }
+
   void _upsertLocalSession(LocalCaptureSession session) {
     final index =
         localSessions.indexWhere((item) => item.localId == session.localId);
@@ -546,6 +682,16 @@ class AppState extends ChangeNotifier {
       LocalCaptureSession session, CapturedImage image) {
     return image.clientUploadId ??
         _clientUploadIdForRole(session, image.imageRole);
+  }
+
+  String _selectedClientUploadIdForImage(
+    LocalCaptureSession session,
+    CapturedImage image,
+  ) {
+    if (image.imageRole == 'selected') {
+      return _clientUploadIdForImage(session, image);
+    }
+    return '${_clientUploadIdForImage(session, image)}_selected';
   }
 
   ImageUploadResult? _findUploadResult(

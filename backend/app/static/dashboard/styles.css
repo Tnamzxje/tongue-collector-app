@@ -206,6 +206,14 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .metric {
   min-height: 104px;
   padding: 18px;
@@ -446,6 +454,11 @@ button:disabled {
   }
 
   .dashboard-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .toolbar-actions {
     align-items: stretch;
     flex-direction: column;
   }

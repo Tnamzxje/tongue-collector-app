@@ -21,7 +21,7 @@ class UploadStatusScreen extends StatefulWidget {
 class _UploadStatusScreenState extends State<UploadStatusScreen> {
   var _started = false;
   var _completed = 0;
-  var _total = 4;
+  var _total = 1;
   var _isUploadRequestInFlight = false;
   String? _error;
 
@@ -100,7 +100,7 @@ class _UploadStatusScreenState extends State<UploadStatusScreen> {
     setState(() {
       _isUploadRequestInFlight = true;
       _completed = 0;
-      _total = AppScope.of(context).capturedImages.length + 1;
+      _total = 1;
       _error = null;
     });
 

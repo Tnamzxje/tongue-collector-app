@@ -319,7 +319,7 @@ class _LocalSessionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final canSync = session.images.length >= 3 &&
+    final canSync = _canSync(session) &&
         session.status != LocalCaptureStatus.uploading &&
         session.status != LocalCaptureStatus.uploaded;
     final color = _statusColor(context, session.status);
@@ -368,7 +368,7 @@ class _LocalSessionTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Text('Ảnh đã lưu: ${session.images.length}/3'),
+          Text(_savedImageLabel(session)),
           if (session.lastError != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -443,6 +443,28 @@ class _LocalSessionTile extends StatelessWidget {
       return 'Mã bệnh nhân chờ tạo';
     }
     return patientCode;
+  }
+
+  bool _canSync(LocalCaptureSession session) {
+    if (session.images.length == 1 &&
+        session.images.first.imageRole == 'selected') {
+      return session.images.first.qualityResult?.passed ?? true;
+    }
+    if (session.images.length < 3 ||
+        session.selectedImageIndex < 0 ||
+        session.selectedImageIndex >= session.images.length) {
+      return false;
+    }
+    return session.images[session.selectedImageIndex].qualityResult?.passed ??
+        true;
+  }
+
+  String _savedImageLabel(LocalCaptureSession session) {
+    if (session.images.length == 1 &&
+        session.images.first.imageRole == 'selected') {
+      return 'Ảnh đã lưu: 1 ảnh đã chọn';
+    }
+    return 'Ảnh đã lưu: ${session.images.length}/3';
   }
 
   String _formatDate(DateTime value) {
