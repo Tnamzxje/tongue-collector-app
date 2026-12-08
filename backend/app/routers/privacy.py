@@ -38,9 +38,9 @@ def privacy_policy() -> HTMLResponse:
 thiết bị và trạng thái đồng ý. Ứng dụng lưu ảnh và phiên chưa đồng bộ trên thiết bị để hỗ trợ làm việc ngoại tuyến.</p>
 <h2>Ảnh và mục đích sử dụng</h2>
 <p>Ảnh tải lên, thông tin phiên và kết quả kiểm tra chất lượng được dùng cho nghiên cứu và quản lý thu thập.{storage_text}{drive_text}</p>
-<p>Yêu cầu phân đoạn chuyển ảnh tới dịch vụ YOLO + SAM để trả mặt nạ. Khi bật chế độ demo Wi-Fi,
-ảnh được gửi trực tiếp tới máy demo đã ghép nối trong mạng nội bộ.</p>
-<p>Luồng phân đoạn không ghi ảnh vào kho dữ liệu nghiên cứu. Kết quả phân đoạn phục vụ nghiên cứu và không dùng để chẩn đoán.</p>
+<p>Trong bản Android dùng S4, ứng dụng tạo mặt nạ trực tiếp trên thiết bị. Ảnh chỉ được
+gửi tới máy chủ khi cộng tác viên dùng chức năng tải ảnh lên và đồng bộ.
+Kết quả phân đoạn phục vụ nghiên cứu và không dùng để chẩn đoán.</p>
 <h2>Lưu giữ và liên hệ</h2>
 <p>{escape(retention)}</p>
 <p>Liên hệ {escape(contact)} để hỏi về cách xử lý dữ liệu hoặc gửi yêu cầu xóa.
