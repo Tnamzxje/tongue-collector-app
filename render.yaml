@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: tonguecollect-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: '8000'
+      - key: APP_ENV
+        value: production
+      - key: AUTH_TOKEN_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: tonguecollect-images
+      - key: LOCAL_STORAGE_PATH
+        value: /data
+      - key: GOOGLE_DRIVE_ENABLED
+        value: 'false'
+      - key: PRIVACY_OPERATOR
+        sync: false
+      - key: PRIVACY_CONTACT
+        sync: false
+      - key: PRIVACY_RETENTION
+        sync: false

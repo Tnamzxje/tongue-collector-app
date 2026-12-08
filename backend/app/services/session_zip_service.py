@@ -6,8 +6,8 @@ from io import BytesIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.models import CaptureSession, ImageMetadata, QualityReport
+from app.services.object_storage import read_image_bytes
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,6 @@ def build_session_zip(db: Session, session: CaptureSession) -> SessionZip:
     else:
         reports = []
 
-    storage_root = get_settings().resolved_local_storage_path.resolve()
     zip_buffer = BytesIO()
     root_folder = (
         session.session_id
@@ -62,18 +61,17 @@ def build_session_zip(db: Session, session: CaptureSession) -> SessionZip:
 
         used_names: set[str] = set()
         for image in images:
-            image_path = (storage_root / image.storage_path).resolve()
             try:
-                image_path.relative_to(storage_root)
+                content = read_image_bytes(image.storage_path)
+            except FileNotFoundError:
+                missing_images.append(_missing_file_metadata(image, "file not found"))
+                continue
             except ValueError:
                 missing_images.append(_missing_file_metadata(image, "invalid storage path"))
                 continue
-            if not image_path.exists() or not image_path.is_file():
-                missing_images.append(_missing_file_metadata(image, "file not found"))
-                continue
 
             archive_name = _unique_zip_image_name(session.patient_code, used_names)
-            archive.write(image_path, f"{root_folder}/images/{archive_name}")
+            archive.writestr(f"{root_folder}/images/{archive_name}", content)
 
         if not images:
             missing_images.append(
@@ -109,18 +107,14 @@ def build_session_drive_image(db: Session, session: CaptureSession) -> SessionDr
     if image is None:
         raise ValueError("Selected image record was not found.")
 
-    storage_root = get_settings().resolved_local_storage_path.resolve()
-    image_path = (storage_root / image.storage_path).resolve()
     try:
-        image_path.relative_to(storage_root)
-    except ValueError as exc:
-        raise ValueError("Selected image storage path is invalid.") from exc
-    if not image_path.exists() or not image_path.is_file():
-        raise ValueError("Selected image file was not found.")
+        content = read_image_bytes(image.storage_path)
+    except FileNotFoundError as exc:
+        raise ValueError("Selected image file was not found.") from exc
 
     return SessionDriveImage(
         filename=f"{_safe_file_stem(session.patient_code)}.jpg",
-        content=image_path.read_bytes(),
+        content=content,
         mime_type=image.mime_type or "image/jpeg",
     )
 

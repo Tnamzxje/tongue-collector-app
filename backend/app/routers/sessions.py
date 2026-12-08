@@ -30,6 +30,7 @@ from app.services.google_drive_service import (
     ensure_drive_sync_configured,
     upload_file_to_drive,
 )
+from app.services.object_storage import ObjectStorageUnavailable
 from app.services.schema_service import ensure_drive_sync_schema
 from app.services.session_zip_service import build_session_drive_image, build_session_zip
 
@@ -256,7 +257,10 @@ def download_session(
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
 
-    session_zip = build_session_zip(db, session)
+    try:
+        session_zip = build_session_zip(db, session)
+    except ObjectStorageUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     return Response(
         content=session_zip.content,
         media_type="application/zip",
@@ -305,7 +309,7 @@ def _sync_uploaded_session_to_drive(db: Session, session: CaptureSession) -> Dri
             content=drive_image.content,
             mime_type=drive_image.mime_type,
         )
-    except ValueError as exc:
+    except (ValueError, ObjectStorageUnavailable) as exc:
         session.drive_sync_status = "failed"
         session.drive_error_message = str(exc)
         session.drive_synced_at = None

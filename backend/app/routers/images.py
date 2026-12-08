@@ -1,12 +1,14 @@
 from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -14,6 +16,10 @@ from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import CaptureSession, ImageMetadata, QualityReport, User
 from app.schemas import ImageUploadResponse, QualityReportRead
+from app.services.object_storage import (
+    OBJECT_PREFIX, ObjectStorageUnavailable, discard_cloud_image, local_image_path,
+    read_image_bytes, store_cloud_image,
+)
 from app.services.quality_service import QualityCheckError, check_image_quality
 from app.services.schema_service import ensure_drive_sync_schema
 from app.services.storage_service import ALLOWED_IMAGE_MIME_TYPES, save_image_upload
@@ -27,7 +33,7 @@ def preview_image(
     image_id: str,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     ensure_drive_sync_schema(db)
     try:
         image_uuid = UUID(image_id)
@@ -44,19 +50,24 @@ def preview_image(
     if current_user.role != "admin" and session.collector_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Image access is not allowed.")
 
-    storage_root = get_settings().resolved_local_storage_path.resolve()
-    image_path = (storage_root / image.storage_path).resolve()
+    headers = {"Cache-Control": "private, no-store"}
     try:
-        image_path.relative_to(storage_root)
+        if image.storage_path.startswith(OBJECT_PREFIX):
+            headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote(image.file_name, safe='')}"
+            return Response(read_image_bytes(image.storage_path), media_type=image.mime_type, headers=headers)
+        image_path = local_image_path(image.storage_path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Image file not found.") from exc
+    except ObjectStorageUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid image path.") from exc
-    if not image_path.exists() or not image_path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image file not found.")
 
     return FileResponse(
-        path=Path(image_path),
+        path=image_path,
         media_type=image.mime_type,
         filename=image.file_name,
+        headers=headers,
     )
 
 
@@ -89,6 +100,8 @@ async def upload_image(
             select(ImageMetadata).where(ImageMetadata.client_upload_id == client_upload_id),
         )
         if existing_image is not None:
+            if existing_image.session_id != session.session_id or existing_image.image_role != image_role:
+                raise HTTPException(409, "Upload ID already belongs to a different image.")
             if image_role == "selected":
                 session.upload_status = "uploaded"
                 session.updated_at = datetime.now(UTC)
@@ -100,6 +113,8 @@ async def upload_image(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only JPEG and PNG image uploads are allowed.",
         )
+    if file.size is not None and file.size > 15 * 1024 * 1024:
+        raise HTTPException(413, "Image exceeds the 15 MB upload limit.")
 
     preferred_file_name = None
     if image_role == "selected":
@@ -120,11 +135,20 @@ async def upload_image(
             detail=str(exc),
         ) from exc
 
+    storage_path = stored_file.storage_path
+    if get_settings().storage_backend == "supabase":
+        try:
+            storage_path = await run_in_threadpool(store_cloud_image, stored_file)
+        except ObjectStorageUnavailable as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        finally:
+            stored_file.absolute_path.unlink(missing_ok=True)
+
     image = ImageMetadata(
         session_id=session_id,
         image_role=image_role,
         file_name=stored_file.file_name,
-        storage_path=stored_file.storage_path,
+        storage_path=storage_path,
         client_upload_id=client_upload_id,
         mime_type=stored_file.mime_type,
         file_size_bytes=stored_file.file_size_bytes,
@@ -132,7 +156,19 @@ async def upload_image(
         height=quality_result.height or height,
     )
     db.add(image)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        if storage_path.startswith(OBJECT_PREFIX):
+            await run_in_threadpool(discard_cloud_image, storage_path)
+        if client_upload_id:
+            winner = db.scalar(select(ImageMetadata).where(ImageMetadata.client_upload_id == client_upload_id))
+            if winner is not None:
+                if winner.session_id != session_id or winner.image_role != image_role:
+                    raise HTTPException(409, "Upload ID already belongs to a different image.")
+                return _build_upload_response(db, winner)
+        raise
 
     quality_report = QualityReport(
         session_id=session_id,
@@ -151,7 +187,13 @@ async def upload_image(
         session.upload_status = "uploaded"
         session.updated_at = datetime.now(UTC)
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if storage_path.startswith(OBJECT_PREFIX):
+            await run_in_threadpool(discard_cloud_image, storage_path)
+        raise
     db.refresh(image)
     return ImageUploadResponse(
         image_id=image.id,

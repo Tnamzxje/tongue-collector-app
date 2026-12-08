@@ -17,6 +17,7 @@ BRIGHTNESS_DARK_WARNING = 70.0
 BRIGHTNESS_BRIGHT_WARNING = 200.0
 BRIGHTNESS_BRIGHT_FAIL = 225.0
 MAX_BLUR_SAMPLE_SIZE = 512
+MAX_IMAGE_PIXELS = 24_000_000
 
 
 @dataclass(frozen=True)
@@ -37,9 +38,13 @@ class QualityCheckError(Exception):
 def check_image_quality(image_path: Path) -> QualityResult:
     try:
         with Image.open(image_path) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise QualityCheckError("Image exceeds the 24 megapixel limit.")
             image = ImageOps.exif_transpose(image)
             width, height = image.size
             grayscale = image.convert("L")
+    except Image.DecompressionBombError as exc:
+        raise QualityCheckError("Image exceeds the 24 megapixel limit.") from exc
     except (OSError, UnidentifiedImageError) as exc:
         raise QualityCheckError("Uploaded file is not a valid image.") from exc
 

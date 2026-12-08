@@ -50,15 +50,20 @@ async def save_image_upload(
         )
     else:
         file_name = f"{_safe_path_part(image_role)}_{uuid4().hex}{suffix}"
-    target_path = (session_dir / file_name).resolve()
+    stored_name = f"{uuid4().hex}{suffix}" if settings.storage_backend == "supabase" else file_name
+    target_path = (session_dir / stored_name).resolve()
 
     _ensure_inside_storage(storage_root.resolve(), target_path)
 
     file_size = 0
-    with target_path.open("wb") as output:
-        while chunk := await upload_file.read(1024 * 1024):
-            file_size += len(chunk)
-            output.write(chunk)
+    try:
+        with target_path.open("wb") as output:
+            while chunk := await upload_file.read(1024 * 1024):
+                file_size += len(chunk)
+                output.write(chunk)
+    except BaseException:
+        target_path.unlink(missing_ok=True)
+        raise
 
     return StoredFile(
         file_name=file_name,
